@@ -171,7 +171,8 @@ export default function ProductGrid({
   };
 
   // Filtered and Sorted products computed cache
-  const filteredProducts = useMemo(() => {
+  const { filteredProducts, searchHadNoMatch } = useMemo(() => {
+    let searchHadNoMatch = false;
     let result = [...products];
 
     // 1. Categories & Occasions Filter (Exact Category Match)
@@ -235,9 +236,11 @@ export default function ProductGrid({
         const occMatch = p.occasion ? p.occasion.toLowerCase().includes(q) : false;
         return titleMatch || catMatch || descMatch || occMatch;
       });
-      // If search query matched items, return them! Otherwise if 0 matched, return all products so mobile users are never stuck on empty screen!
+      // With no matches, keep showing products (so nobody lands on an empty page) but say so above the grid
       if (filtered.length > 0) {
         result = filtered;
+      } else {
+        searchHadNoMatch = result.length > 0;
       }
     }
 
@@ -252,7 +255,7 @@ export default function ProductGrid({
       result.sort((a, b) => (b.bestSeller ? 1 : 0) - (a.bestSeller ? 1 : 0));
     }
 
-    return result;
+    return { filteredProducts: result, searchHadNoMatch };
   }, [products, selectedCategories, selectedColors, selectedSizes, minPrice, maxPrice, searchQuery, sortBy]);
 
   // Check if any filters are active
@@ -432,7 +435,9 @@ export default function ProductGrid({
 
             <div className="toolbar-results-row">
               <span className="showing-results-count">
-                Showing 1–{filteredProducts.length} of {products.length} results
+                {searchHadNoMatch
+                  ? `0 matches for "${searchQuery.trim()}"`
+                  : `Showing ${filteredProducts.length} of ${products.length} products`}
               </span>
             </div>
           </div>
@@ -509,6 +514,12 @@ export default function ProductGrid({
                 </button>
               </div>
             </div>
+          )}
+
+          {searchHadNoMatch && (
+            <p role="status" style={{ margin: '0 0 20px', fontSize: '14px', color: 'var(--color-text-secondary)' }}>
+              Nothing matches "<strong>{searchQuery.trim()}</strong>". Here are other styles you may like:
+            </p>
           )}
 
           {/* Product Results list */}

@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Check, ChevronRight, ChevronLeft, RotateCcw, Sparkles, Shirt } from 'lucide-react';
 import { DEFAULT_CUSTOMIZER_PARTS } from '../utils/customizerData';
+import SmartImg from './SmartImg';
 
 export default function OutfitCustomizer({ selectedColor, boutiqueSettings, onCustomizationChange }) {
   const activeParts = useMemo(() => {
@@ -233,7 +234,7 @@ export default function OutfitCustomizer({ selectedColor, boutiqueSettings, onCu
                     >
                       <div className="card-image-box">
                         {st.image ? (
-                          <img src={st.image} alt={st.name} />
+                          <SmartImg src={st.image} alt={st.name} />
                         ) : (
                           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '4px', color: 'var(--color-text-secondary)', padding: '6px', height: '100%' }}>
                             <Shirt size={24} strokeWidth={1.2} style={{ color: '#b58c59', opacity: 0.7 }} />

@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import { X, Mail, Lock, User, Sparkles, LogOut, CheckCircle, Package, Truck } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { products as catalogProducts } from '../data/products';
-import { formatGithubUrl } from './AdminDashboard';
+import { formatGithubUrl } from '../utils/media';
+import { isPaidOnline } from '../utils/orders';
+import SmartImg from './SmartImg';
 
-export default function AuthModal({ user, login, signup, logout, onClose, orderHistory = [], onUpdateOrderStatus }) {
+export default function AuthModal({ user, login, signup, logout, onClose, orderHistory = [], onCancelOrder, isAdmin = false }) {
   const [isLoginView, setIsLoginView] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -30,23 +32,6 @@ export default function AuthModal({ user, login, signup, logout, onClose, orderH
     const fullName = isLoginView ? '' : `${firstName.trim()} ${lastName.trim()}`.trim();
 
     if (supabase) {
-      const emailLower = email.trim().toLowerCase();
-      const primaryAdminEmails = ['inibymaya@gmail.com', 'tharanichandrasekaran2000@gmail.com'];
-      
-      // Guarantee Admin Access with designated credentials
-      if (primaryAdminEmails.includes(emailLower) && isLoginView) {
-        if (password === 'Remedy@1234567890') {
-          setIsLoading(false);
-          setStatusMsg('Supabase Auth: Success! Admin session initiated.');
-          const adminName = emailLower.includes('tharanichandrasekaran') ? 'Tharani Admin' : 'INI BY MAYA Admin';
-          login({ email: emailLower, name: adminName });
-          setTimeout(() => {
-            onClose();
-          }, 600);
-          return;
-        }
-      }
-
       setStatusMsg(isLoginView ? 'Connecting to Supabase Auth...' : 'Creating profile on Supabase DB...');
       try {
         if (isLoginView) {
@@ -111,40 +96,8 @@ export default function AuthModal({ user, login, signup, logout, onClose, orderH
       return;
     }
 
-    // Simulate Supabase response delay
-    setStatusMsg(isLoginView ? 'Supabase: Querying user session...' : 'Supabase: Registering new profile entry...');
-    setTimeout(() => {
-      setIsLoading(false);
-      
-      const emailLower = email.trim().toLowerCase();
-      const primaryAdminEmails = ['inibymaya@gmail.com', 'tharanichandrasekaran2000@gmail.com'];
-      
-      // Strict Admin Credentials Check
-      if (primaryAdminEmails.includes(emailLower)) {
-        if (password !== 'Remedy@1234567890') {
-          setErrorMsg('Invalid credentials. Please enter the correct password for your Administrator account.');
-          setStatusMsg('');
-          return;
-        }
-        const adminName = emailLower.includes('tharanichandrasekaran') ? 'Tharani Admin' : 'INI BY MAYA Admin';
-        login({ email: emailLower, name: adminName });
-        setStatusMsg('Supabase Auth: Success! Admin session initiated.');
-        onClose();
-        return;
-      }
-
-      if (isLoginView) {
-        login({ email, name: email.split('@')[0] });
-        setStatusMsg('Supabase Auth: Success! Session initiated.');
-        onClose();
-      } else {
-        signup({ email, name: fullName || email.split('@')[0] });
-        setStatusMsg('Supabase Auth: Account created in public.users!');
-        setIsLoginView(true);
-        setFirstName('');
-        setLastName('');
-      }
-    }, 1200);
+    setIsLoading(false);
+    setErrorMsg('Login is unavailable right now. Please try again later.');
   };
 
   const handleGoogleSignIn = async () => {
@@ -194,7 +147,7 @@ export default function AuthModal({ user, login, signup, logout, onClose, orderH
               <h3 className="profile-name" style={{ margin: '8px 0 2px 0', fontSize: '18px', fontWeight: '600', color: 'var(--color-text-primary)' }}>{user.name || user.email.split('@')[0]}</h3>
               <p className="profile-email" style={{ margin: '0 0 10px 0', fontSize: '13.5px', color: 'var(--color-text-secondary)' }}>{user.email}</p>
               <span className="profile-badge">
-                {['inibymaya@gmail.com', 'tharanichandrasekaran2000@gmail.com', 'inibymaya2026@gmail.com', 'care@inibymaya.com'].includes(user.email?.toLowerCase().trim()) ? 'Store Administrator' : 'Loyalty Member'}
+                {isAdmin ? 'Store Administrator' : 'Loyalty Member'}
               </span>
             </div>
 
@@ -285,7 +238,7 @@ export default function AuthModal({ user, login, signup, logout, onClose, orderH
 
                                 return (
                                   <div key={iIdx} style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--color-bg-secondary)', padding: '4px 10px 4px 6px', borderRadius: '6px', border: '1px solid var(--color-border)', flexShrink: 0 }}>
-                                    <img 
+                                    <SmartImg 
                                       src={itImg} 
                                       alt={itTitle} 
                                       style={{ width: '36px', height: '36px', borderRadius: '4px', objectFit: 'cover' }} 
@@ -313,18 +266,18 @@ export default function AuthModal({ user, login, signup, logout, onClose, orderH
                              <strong>Special Instruction:</strong> "{order.notes}"
                            </div>
                          )}
-                         <div className="order-date-row" style={{ marginBottom: (order.status !== 'Shipped' && order.status !== 'Delivered' && order.status !== 'Cancelled' && order.status !== 'Cancelled by Customer' && onUpdateOrderStatus) ? '12px' : '0' }}>
-                           <span>Payment: COD ({order.paymentId})</span>
+                         <div className="order-date-row" style={{ marginBottom: (order.status !== 'Shipped' && order.status !== 'Delivered' && order.status !== 'Cancelled' && order.status !== 'Cancelled by Customer' && onCancelOrder) ? '12px' : '0' }}>
+                           <span>Payment: {isPaidOnline(order) ? 'Paid online' : 'COD'}{order.paymentId ? ` (${order.paymentId})` : ''}</span>
                            <span>{new Date(order.timestamp).toLocaleDateString()}</span>
                          </div>
 
-                          {order.status !== 'Shipped' && order.status !== 'Delivered' && order.status !== 'Cancelled' && order.status !== 'Cancelled by Customer' && onUpdateOrderStatus && (
+                          {order.status !== 'Shipped' && order.status !== 'Delivered' && order.status !== 'Cancelled' && order.status !== 'Cancelled by Customer' && onCancelOrder && (
                             <div className="order-actions-row">
                               <button 
                                 className="user-cancel-order-btn"
                                 onClick={() => {
                                   if (window.confirm(`Are you sure you want to cancel order ${order.id}?`)) {
-                                    onUpdateOrderStatus(order.id, 'Cancelled by Customer', order.trackingNumber);
+                                    onCancelOrder(order.id);
                                   }
                                 }}
                               >

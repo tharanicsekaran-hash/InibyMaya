@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import BannerPicture from './BannerPicture';
 
 export default function Hero({ onShopClick, onCustomClick, settings = {} }) {
   // Parse hero banners from settings or construct default list
@@ -111,21 +112,13 @@ export default function Hero({ onShopClick, onCustomClick, settings = {} }) {
     >
       {/* Background Banner Slides — Dual HTML Picture Elements for 100% Uncropped Perfection */}
       {banners.map((banner, index) => (
-        <picture
+        <BannerPicture
           key={banner.id || index}
           className={`hero-slide-picture ${index === currentIndex ? 'active' : ''}`}
-        >
-          {banner.mobileImage && (
-            <source media="(max-width: 768px)" srcSet={banner.mobileImage} />
-          )}
-          <img
-            src={banner.image}
-            alt={banner.titleLine1 || banner.titleLine2 || 'Hero Banner'}
-            className="hero-slide-img"
-            loading="eager"
-            decoding="async"
-          />
-        </picture>
+          image={banner.image}
+          mobileImage={banner.mobileImage}
+          alt={banner.titleLine1 || banner.titleLine2 || 'Hero Banner'}
+        />
       ))}
 
       {/* Navigation Arrows (visible on hover or desktop) */}

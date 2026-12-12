@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Search, ShoppingBag, User, Settings, LogOut, Menu, X, Heart, ArrowRight, TrendingUp } from 'lucide-react';
+import SmartImg from './SmartImg';
 
 export default function Header({ 
   activePage, 
@@ -9,12 +10,14 @@ export default function Header({
   cartCount, 
   onCartClick, 
   onProfileClick, 
-  user, 
+  user,
+  isAdmin = false,
   logout, 
   onSearchToggle,
   favoritesCount = 0,
   onFavoritesClick,
   boutiqueSettings = {},
+  settingsReady = true,
   products = [],
   onProductClick,
   onViewAll
@@ -26,7 +29,7 @@ export default function Header({
   const searchInputRef = useRef(null);
   const searchContainerRef = useRef(null);
 
-  const announcementEnabled = boutiqueSettings?.headerBannerEnabled !== false;
+  const announcementEnabled = settingsReady && boutiqueSettings?.headerBannerEnabled !== false;
   const announcementText = boutiqueSettings?.headerBannerText || 'FREE SHIPPING PAN INDIA';
   const announcementBg = boutiqueSettings?.headerBannerBg || '#f6f0e6';
   const announcementColor = boutiqueSettings?.headerBannerColor || '#333333';
@@ -238,7 +241,7 @@ export default function Header({
                           {results.map(product => (
                             <button key={product.id} className="hsd-item" onClick={() => handleProductSelect(product)}>
                               <div className="hsd-img-wrap">
-                                <img
+                                <SmartImg
                                   src={product.images?.[0] || 'https://images.unsplash.com/photo-1610030469983-98e550d6193c?q=80&w=100'}
                                   alt={product.title}
                                   className="hsd-img"
@@ -273,7 +276,7 @@ export default function Header({
                           {trending.map(product => (
                             <button key={product.id} className="hsd-item" onClick={() => handleProductSelect(product)}>
                               <div className="hsd-img-wrap">
-                                <img
+                                <SmartImg
                                   src={product.images?.[0] || 'https://images.unsplash.com/photo-1610030469983-98e550d6193c?q=80&w=100'}
                                   alt={product.title}
                                   className="hsd-img"
@@ -306,7 +309,7 @@ export default function Header({
                   <User size={20} />
                   <span className="user-name-label">{user.name || user.email.split('@')[0]}</span>
                 </button>
-                {user?.email && ['inibymaya@gmail.com', 'inibymaya2026@gmail.com', 'tharanichandrasekaran2000@gmail.com', 'care@inibymaya.com'].includes(user.email.toLowerCase().trim()) && (
+                {isAdmin && (
                   <button 
                     className={`action-btn admin-btn ${activePage === 'admin' ? 'active' : ''}`} 
                     onClick={() => setActivePage('admin')} 
@@ -392,7 +395,7 @@ export default function Header({
                 >
                   Our Story
                 </button>
-                {user?.email && ['inibymaya@gmail.com', 'inibymaya2026@gmail.com', 'tharanichandrasekaran2000@gmail.com', 'care@inibymaya.com'].includes(user.email.toLowerCase().trim()) && (
+                {isAdmin && (
                   <button 
                     onClick={() => { setActivePage('admin'); setMobileMenuOpen(false); }}
                     className={activePage === 'admin' ? 'active' : ''}

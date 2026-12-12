@@ -1,4 +1,5 @@
 import React from 'react';
+import SmartImg from './SmartImg';
 
 /**
  * CategoryStrip — Horizontal scrollable category icon row.
@@ -50,7 +51,7 @@ export default function CategoryStrip({ categories = [], products = [], onCatego
           >
             <div className="category-circle">
               {cat.image ? (
-                <img
+                <SmartImg
                   src={cat.image}
                   alt={cat.name}
                   loading="lazy"

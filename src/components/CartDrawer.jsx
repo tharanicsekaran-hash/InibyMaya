@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { X, Trash2, ShoppingBag, ArrowRight, Tag, Pencil } from 'lucide-react';
+import { evaluateCartPromo, findPromo } from '../utils/promo';
+import SmartImg from './SmartImg';
 
 export default function CartDrawer({ 
   cartItems, 
@@ -8,12 +10,11 @@ export default function CartDrawer({
   onRemoveItem, 
   onCheckoutClick,
   promosList = [],
-  autoAppliedCode = '',
+  appliedCode = '',
+  onAppliedCodeChange,
   boutiqueSettings = {}
 }) {
   const [promoCode, setPromoCode] = useState('');
-  const [appliedDiscount, setAppliedDiscount] = useState(0); // in Rupees
-  const [promoSuccessMsg, setPromoSuccessMsg] = useState('');
   const [promoErrorMsg, setPromoErrorMsg] = useState('');
   const [orderNote, setOrderNote] = useState('');
   const [showNoteInput, setShowNoteInput] = useState(false);
@@ -22,104 +23,21 @@ export default function CartDrawer({
   // Subtotal before discounts
   const subtotal = cartItems.reduce((acc, item) => acc + (item.price * item.quantity), 0);
 
-const evaluateCartPromo = (promo, items, cartSubtotal) => {
-  if (!promo) return { valid: false, error: 'Invalid promotion code' };
-
-  let eligibleItems = items;
-  if (promo.applicableType === 'category' && Array.isArray(promo.applicableCategories) && promo.applicableCategories.length > 0) {
-    const targetCats = promo.applicableCategories.map(c => c.trim().toLowerCase());
-    eligibleItems = items.filter(item => {
-      const itemCat = (item.category || item.product?.category || '').trim().toLowerCase();
-      return targetCats.includes(itemCat);
-    });
-    if (eligibleItems.length === 0) {
-      return {
-        valid: false,
-        error: `Coupon "${promo.code}" is valid only on: ${promo.applicableCategories.join(', ')}`
-      };
-    }
-  } else if (promo.applicableType === 'product' && Array.isArray(promo.applicableProducts) && promo.applicableProducts.length > 0) {
-    const targetIds = promo.applicableProducts.map(String);
-    eligibleItems = items.filter(item => {
-      const pId = String(item.productId || item.id || item.product?.id || '');
-      return targetIds.includes(pId);
-    });
-    if (eligibleItems.length === 0) {
-      return {
-        valid: false,
-        error: `Coupon "${promo.code}" is valid only on selected outfits`
-      };
-    }
-  }
-
-  // Calculate eligible subtotal
-  const eligibleSubtotal = eligibleItems.reduce((acc, item) => {
-    const p = Number(item.price || item.unitPrice || 0);
-    const q = Number(item.quantity || 1);
-    const fee = item.wantsCustomStitching ? Number(item.styleCustomization?.tailoringCost || 0) : 0;
-    return acc + ((p + fee) * q);
-  }, 0);
-
-  if (promo.minPurchase > 0 && cartSubtotal < promo.minPurchase) {
-    return {
-      valid: false,
-      error: `${promo.code} requires minimum purchase of ₹${promo.minPurchase.toLocaleString('en-IN')}`
-    };
-  }
-
-  let discount = 0;
-  if (promo.type === 'percent') {
-    discount = Math.round(eligibleSubtotal * (Number(promo.value) / 100));
-  } else {
-    discount = Math.min(eligibleSubtotal, Number(promo.value));
-  }
-
-  const cleanDescription = (promo.description || '').split('__TARGET__')[0];
-
-  return {
-    valid: true,
-    discount,
-    description: cleanDescription || `₹${discount} off!`
-  };
-};
-
-  // Auto-apply landing promo code
-  useEffect(() => {
-    if (autoAppliedCode && subtotal > 0) {
-      setPromoCode(autoAppliedCode);
-      const matchedPromo = promosList.find(p => p.code === autoAppliedCode.trim().toUpperCase());
-      if (matchedPromo) {
-        const result = evaluateCartPromo(matchedPromo, cartItems, subtotal);
-        if (result.valid) {
-          setAppliedDiscount(result.discount);
-          setPromoSuccessMsg(`Promo applied: ${result.description}`);
-          setPromoErrorMsg('');
-        }
-      }
-    }
-  }, [autoAppliedCode, subtotal, promosList, cartItems]);
+  // Discount is always worked out from the current cart, so it follows quantity changes and removals
+  const promoResult = appliedCode
+    ? evaluateCartPromo(findPromo(promosList, appliedCode), cartItems)
+    : { valid: false, discount: 0, error: '' };
+  const appliedDiscount = promoResult.discount;
 
   const applyPromo = (codeToApply) => {
-    setPromoErrorMsg('');
-    setPromoSuccessMsg('');
-    
     const code = (codeToApply || promoCode).trim().toUpperCase();
     if (!code) return;
-
-    const matchedPromo = promosList.find(p => p.code === code);
-
-    if (matchedPromo) {
-      const result = evaluateCartPromo(matchedPromo, cartItems, subtotal);
-      if (result.valid) {
-        setAppliedDiscount(result.discount);
-        setPromoCode(code);
-        setPromoSuccessMsg(`Promo applied: ${result.description}`);
-        setShowPromoInput(false);
-      } else {
-        setPromoErrorMsg(result.error);
-      }
-    } else {
-      setPromoErrorMsg('Invalid promotion code');
+    const result = evaluateCartPromo(findPromo(promosList, code), cartItems);
+    setPromoErrorMsg(result.error);
+    if (result.valid) {
+      onAppliedCodeChange(code);
+      setPromoCode('');
+      setShowPromoInput(false);
     }
   };
 
@@ -172,7 +90,7 @@ const evaluateCartPromo = (promo, items, cartSubtotal) => {
             <div className="cart-items-list">
               {cartItems.map((item, idx) => (
                 <div key={idx} className="cart-item-card">
-                  <img 
+                  <SmartImg 
                     src={item.product.images[0]} 
                     alt={item.product.title} 
                     className="cart-item-img" 
@@ -241,15 +159,14 @@ const evaluateCartPromo = (promo, items, cartSubtotal) => {
               <div className="cart-applied-promo-bar animate-fadeIn">
                 <div className="applied-promo-info">
                   <Tag size={12} />
-                  <span>Promo <strong>{promoCode}</strong> applied (-₹{appliedDiscount.toLocaleString('en-IN')})</span>
+                  <span>Promo <strong>{appliedCode}</strong> applied (-₹{appliedDiscount.toLocaleString('en-IN')})</span>
                 </div>
                 <button 
                   type="button" 
                   className="remove-promo-btn"
                   onClick={() => {
-                    setAppliedDiscount(0);
+                    onAppliedCodeChange('');
                     setPromoCode('');
-                    setPromoSuccessMsg('');
                     setPromoErrorMsg('');
                   }}
                 >
@@ -277,6 +194,10 @@ const evaluateCartPromo = (promo, items, cartSubtotal) => {
               </div>
             )}
 
+            {appliedCode && !promoResult.valid && promoResult.error && (
+              <p className="promo-error-msg">{promoResult.error}</p>
+            )}
+
             {/* Expandable Promo Input */}
             {showPromoInput && !appliedDiscount && (
               <div className="promo-code-container animate-slideDown">
@@ -290,7 +211,6 @@ const evaluateCartPromo = (promo, items, cartSubtotal) => {
                   />
                   <button onClick={() => applyPromo()}>Apply</button>
                 </div>
-                {promoSuccessMsg && <p className="promo-success-msg">{promoSuccessMsg}</p>}
                 {promoErrorMsg && <p className="promo-error-msg">{promoErrorMsg}</p>}
                 
                 {promosList.length > 0 && (
@@ -350,7 +270,7 @@ const evaluateCartPromo = (promo, items, cartSubtotal) => {
 
                   {appliedDiscount > 0 && (
                     <div className="calc-row discount-row">
-                      <span>Discount ({promoCode})</span>
+                      <span>Discount ({appliedCode})</span>
                       <span>- ₹{appliedDiscount.toLocaleString('en-IN')}</span>
                     </div>
                   )}

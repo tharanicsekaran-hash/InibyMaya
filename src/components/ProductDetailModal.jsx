@@ -15,6 +15,7 @@ import {
 import { renderRichTextHtml } from '../utils/textParser';
 import OutfitCustomizer from './OutfitCustomizer';
 import ProductCard from './ProductCard';
+import SmartImg from './SmartImg';
 
 export default function ProductDetailModal({ 
   product, 
@@ -228,7 +229,7 @@ export default function ProductDetailModal({
           {/* Column 1: Image Gallery */}
           <div className="gallery-column">
             <div className="primary-preview-wrapper">
-              <img 
+              <SmartImg 
                 src={activeColorImage || images[activeImageIdx] || images[0]} 
                 alt={title} 
                 className="primary-preview" 
@@ -268,7 +269,7 @@ export default function ProductDetailModal({
                     setActiveColorImage(null);
                   }}
                 >
-                  <img src={img} alt={`${title} thumbnail ${idx + 1}`} />
+                  <SmartImg src={img} alt={`${title} thumbnail ${idx + 1}`} />
                 </button>
               ))}
             </div>

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Star, Eye, Heart } from 'lucide-react';
+import SmartImg from './SmartImg';
 
 export default function ProductCard({ 
   product, 
@@ -84,7 +85,7 @@ export default function ProductCard({
         </div>
 
         {/* Primary Image */}
-        <img 
+        <SmartImg 
           src={primaryImgSrc} 
           alt={title} 
           className="product-card-image primary-image" 
@@ -96,7 +97,7 @@ export default function ProductCard({
 
         {/* Secondary Image (Hover Effect on Desktop Pointer only) */}
         {secondaryImgSrc && (
-          <img 
+          <SmartImg 
             src={secondaryImgSrc} 
             alt={`${title} alternate view`} 
             className="product-card-image secondary-image" 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Package, BarChart3, ShoppingBag, PlusCircle, Trash2, CheckCircle2, User, Ruler, Tag, Edit3, XCircle, X, Phone, Truck, Film, Upload, Settings, Layout, ChevronUp, ChevronDown, Plus, Mail, FileText, Download, Sparkles, Palette, Check, Search } from 'lucide-react';
 import { uploadFileToGithub } from '../utils/githubUploader';
+import { formatGithubUrl } from '../utils/media';
 import { sendOrderConfirmationEmail } from '../utils/resendEmail';
 import { DEFAULT_FOOTER_PAGES } from '../utils/footerPagesData';
 import { DEFAULT_CUSTOMIZER_PARTS } from '../utils/customizerData';
@@ -147,34 +148,6 @@ const getNeckName = (id) => {
     'diamond': 'Diamond Neck'
   };
   return necksMap[id] || id;
-};
-
-// Utility to format GitHub web URLs to clean raw CDN links for public repository media
-export const formatGithubUrl = (url) => {
-  if (!url || typeof url !== 'string') return url;
-  let trimmed = url.trim();
-
-  // If URL is already a raw GitHub CDN link, return as is!
-  if (trimmed.includes('raw.githubusercontent.com')) {
-    return trimmed;
-  }
-
-  // Convert GitHub blob web link (e.g. github.com/user/repo/blob/main/public/media/...) to raw CDN link
-  if (trimmed.includes('github.com') && trimmed.includes('/blob/')) {
-    return trimmed
-      .replace('github.com', 'raw.githubusercontent.com')
-      .replace('/blob/', '/');
-  }
-
-  // Convert relative path if user typed public/media/... or media/...
-  if (trimmed.startsWith('public/media/')) {
-    return `https://raw.githubusercontent.com/tharanicsekaran-hash/InibyMaya/main/${trimmed}`;
-  }
-  if (trimmed.startsWith('media/')) {
-    return `https://raw.githubusercontent.com/tharanicsekaran-hash/InibyMaya/main/public/${trimmed}`;
-  }
-
-  return trimmed;
 };
 
 // Curated boutique starter color palette for InibyMaya

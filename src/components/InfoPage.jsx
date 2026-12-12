@@ -4,8 +4,10 @@ import {
   Ruler, Calendar, Search, Scissors, CheckCircle2, ChevronRight 
 } from 'lucide-react';
 import { renderRichTextHtml } from '../utils/textParser';
+import SmartImg from './SmartImg';
+import { supabase } from '../supabaseClient';
 
-export default function InfoPage({ tab, setTab, orders = [], boutiqueSettings = {} }) {
+export default function InfoPage({ tab, setTab, boutiqueSettings = {} }) {
   // Order Tracking Lookup States
   const [searchOrderId, setSearchOrderId] = useState('');
   const [searchPhone, setSearchPhone] = useState('');
@@ -25,7 +27,7 @@ export default function InfoPage({ tab, setTab, orders = [], boutiqueSettings = 
     { id: 'terms', label: 'Terms of Service' }
   ];
 
-  const handleTrackSubmit = (e) => {
+  const handleTrackSubmit = async (e) => {
     e.preventDefault();
     setSearchError('');
     setTrackedOrder(null);
@@ -36,19 +38,21 @@ export default function InfoPage({ tab, setTab, orders = [], boutiqueSettings = 
     }
 
     const orderIdClean = searchOrderId.trim().toUpperCase();
-    const phoneClean = searchPhone.trim().replace(/\D/g, ''); // keep only numbers
+    const phoneClean = searchPhone.replace(/\D/g, '').slice(-10);
+    if (phoneClean.length < 10) {
+      setSearchError('Please enter the full 10-digit phone number used for the order.');
+      return;
+    }
 
-    // Look up order in database list
-    const found = orders.find(o => {
-      const matchId = o.id.toUpperCase() === orderIdClean;
-      const orderPhoneClean = o.shippingDetails.phone.replace(/\D/g, '');
-      // Match last 10 digits of phone or exact match
-      const matchPhone = orderPhoneClean.endsWith(phoneClean) || phoneClean.endsWith(orderPhoneClean);
-      return matchId && matchPhone;
-    });
-
-    if (found) {
-      setTrackedOrder(found);
+    // The database returns only the tracking details of an exact ID + phone match
+    const { data, error } = supabase
+      ? await supabase.rpc('track_order', { order_id: orderIdClean, phone: phoneClean })
+      : { error: { message: 'no database connection' } };
+    if (error) {
+      console.error('Order tracking failed:', error.message);
+      setSearchError('Tracking is unavailable right now. Please try again shortly.');
+    } else if (data) {
+      setTrackedOrder(data);
     } else {
       setSearchError('No matching order found. Please verify your Order ID and phone number.');
     }
@@ -231,7 +235,7 @@ export default function InfoPage({ tab, setTab, orders = [], boutiqueSettings = 
                       <h5>Order Outfits:</h5>
                       {trackedOrder.items.map((item, index) => (
                         <div key={index} className="tracker-item-row">
-                          <img src={item.product?.images?.[0] || item.images?.[0] || '/logo.png'} alt={item.product?.title || item.title} />
+                          <SmartImg src={item.product?.images?.[0] || item.images?.[0] || '/logo.png'} alt={item.product?.title || item.title} />
                           <div className="tracker-item-info">
                             <h6>{item.product?.title || item.title}</h6>
                             <span>Color: {item.color || item.selectedColor || 'Default'} | Size: {item.size || item.selectedSize} | Qty: {item.quantity || 1}</span>
@@ -257,7 +261,7 @@ export default function InfoPage({ tab, setTab, orders = [], boutiqueSettings = 
                   }}>
                     {activeCustomPage.aboutImages.filter(Boolean).map((imgUrl, i) => (
                       <div key={i} className="about-gallery-card" style={{ borderRadius: '12px', overflow: 'hidden', height: '280px', boxShadow: '0 4px 16px rgba(0, 0, 0, 0.06)' }}>
-                        <img src={imgUrl} alt={`About Us Atelier Photo ${i + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        <SmartImg src={imgUrl} alt={`About Us Atelier Photo ${i + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                       </div>
                     ))}
                   </div>

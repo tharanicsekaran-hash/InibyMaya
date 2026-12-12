@@ -24,7 +24,10 @@ import {
   sendOrderCancelledEmail, 
   sendStitchingProgressEmail 
 } from './utils/resendEmail';
+import { evaluateCartPromo, findPromo } from './utils/promo';
+import { isPaidOnline } from './utils/orders';
 import { DEFAULT_FOOTER_PAGES } from './utils/footerPagesData';
+import SmartImg from './components/SmartImg';
 import './App.css';
 
 const normalizeProductSizes = (rawSizes) => {
@@ -341,12 +344,25 @@ const getInitialUrlState = () => {
 };
 const initialUrlState = getInitialUrlState();
 
+// The settings table stores text, so on/off switches come back as "true"/"false"
+const BOOLEAN_SETTINGS = ['newsletterEnabled', 'headerBannerEnabled'];
+const normalizeSettings = (settings) => {
+  const result = { ...settings };
+  BOOLEAN_SETTINGS.forEach(key => {
+    if (typeof result[key] === 'string') result[key] = result[key].trim().toLowerCase() !== 'false';
+  });
+  return result;
+};
+
+const SAVE_ORDER_ATTEMPTS = 3;
+
 export default function App() {
   // Navigation & Page routing (persisted across refresh via URL)
   const [activePage, setActivePage] = useState(initialUrlState.page); 
   const [searchQuery, setSearchQuery] = useState(initialUrlState.search);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState(initialUrlState.category);
   const [preselectedSize, setPreselectedSize] = useState(null);
+  const [shopVisit, setShopVisit] = useState(0); // changes on each shop link click, so the grid starts with fresh filters
   const [infoPageTab, setInfoPageTab] = useState(initialUrlState.tab);
   const [urlProductId, setUrlProductId] = useState(initialUrlState.productId);
   const [boutiqueSettings, setBoutiqueSettings] = useState(() => {
@@ -390,8 +406,10 @@ export default function App() {
       ]),
       footerPages: JSON.stringify(DEFAULT_FOOTER_PAGES)
     };
-    return cached ? { ...defaults, ...JSON.parse(cached) } : defaults;
+    return cached ? normalizeSettings({ ...defaults, ...JSON.parse(cached) }) : defaults;
   });
+  // False until real settings are known, so switched-off banners never flash up on a first visit
+  const [settingsReady, setSettingsReady] = useState(() => Boolean(localStorage.getItem('im_settings')));
 
   const handleScrollReels = (direction) => {
     const container = document.querySelector('.reels-carousel-container');
@@ -543,6 +561,7 @@ export default function App() {
   const [quickViewProduct, setQuickViewProduct] = useState(null);
   const [checkoutSummary, setCheckoutSummary] = useState(null); 
   const [successOrder, setSuccessOrder] = useState(null); 
+  const [unsavedOrderId, setUnsavedOrderId] = useState(null); // set when a placed order could not be stored
   const [isDbRlsActive, setIsDbRlsActive] = useState(false);
   const [showOfferModal, setShowOfferModal] = useState(false);
   const [subscriberContact, setSubscriberContact] = useState('');
@@ -557,10 +576,17 @@ export default function App() {
     return '';
   });
 
+  const isAdminPage = activePage === 'admin';
+  const [adminAccess, setAdminAccess] = useState('checking'); // 'checking' | 'granted' | 'denied'
+  const isAdmin = adminAccess === 'granted';
+
   // 1. Initial Supabase Fetch & Session Bindings (Optimized for Instant Storefront Settings Load)
   useEffect(() => {
     const loadSupabaseData = async () => {
-      if (!supabase) return;
+      if (!supabase) {
+        setSettingsReady(true);
+        return;
+      }
 
       // 1a. Load Settings IMMEDIATELY from primary Supabase client (Instant Safari & Chrome Storefront Sync)
       try {
@@ -573,7 +599,7 @@ export default function App() {
             }
           });
           setBoutiqueSettings(prev => {
-            const updated = { ...prev, ...settingsObj };
+            const updated = normalizeSettings({ ...prev, ...settingsObj });
             safeSetItem('im_settings', JSON.stringify(updated));
             return updated;
           });
@@ -583,6 +609,7 @@ export default function App() {
       } catch (err) {
         console.warn('Settings query exception:', err);
       }
+      setSettingsReady(true);
 
       // 1b. Load products table immediately with top priority
       try {
@@ -642,27 +669,15 @@ export default function App() {
         }
       } catch (err) {}
 
-      // 1f. Load orders table independently (Admin / Logged-in user)
-      try {
-        const { data: oData, error: oErr } = await supabase.from('orders').select('*').order('timestamp', { ascending: false });
-        if (oErr) {
-          console.error('🚨 [Supabase Orders Fetch Warning]:', oErr.message);
-        }
-        const remoteOrders = (oData && Array.isArray(oData)) ? oData.map(mapDbOrderToClient) : [];
-
-        // Strictly set remote orders from Supabase DB (Supabase DB is source of truth)
-        setOrdersList(remoteOrders);
-        safeSetItem('im_orders', JSON.stringify(remoteOrders));
-      } catch (err) {
-        console.error('Error fetching orders:', err);
-      }
     };
 
     loadSupabaseData();
 
     // Supabase Session Listener
     if (supabase) {
-      const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+        // Supabase calls made inside this callback can deadlock, so run them just after it
+        setTimeout(async () => {
         if (session && session.user) {
           // Find customer profile metadata
           let customerProfile = null;
@@ -701,30 +716,12 @@ export default function App() {
               setAuthToast(null);
             }, 3500);
           }
-        } else if (event === 'SIGNED_OUT') {
+        } else if (event === 'SIGNED_OUT' || event === 'INITIAL_SESSION') {
+          // No real session: forget any profile remembered by this browser
           setCurrentUser(null);
         }
+        }, 0);
       });
-
-      // Realtime Orders Subscription
-      const ordersChannel = supabase
-        .channel('realtime:orders')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, (payload) => {
-          console.log('Realtime order change detected:', payload);
-          if (payload.eventType === 'INSERT') {
-            const newOrder = mapDbOrderToClient(payload.new);
-            setOrdersList(prev => {
-              if (prev.some(o => o.id === newOrder.id)) return prev;
-              return [newOrder, ...prev];
-            });
-          } else if (payload.eventType === 'UPDATE') {
-            const updatedOrder = mapDbOrderToClient(payload.new);
-            setOrdersList(prev => prev.map(o => o.id === updatedOrder.id ? updatedOrder : o));
-          } else if (payload.eventType === 'DELETE') {
-            setOrdersList(prev => prev.filter(o => o.id !== payload.old.id));
-          }
-        })
-        .subscribe();
 
       // Realtime Testimonials Subscription — keeps customer page in sync when admin adds/removes reviews
       const testimonialsChannel = supabase
@@ -802,13 +799,73 @@ export default function App() {
 
       return () => {
         subscription?.unsubscribe();
-        supabase.removeChannel(ordersChannel);
         supabase.removeChannel(testimonialsChannel);
         supabase.removeChannel(productsChannel);
         supabase.removeChannel(reelsChannel);
       };
     }
-  }, [activePage]);
+    // Load once for shoppers; refresh when entering or leaving the admin console
+  }, [isAdminPage]);
+
+  // Ask the database whether this account is an admin. The database enforces the
+  // same rule on every read and write; this only decides what the page shows.
+  const currentUserId = currentUser?.id;
+  useEffect(() => {
+    let stale = false;
+    const check = async () => {
+      if (!supabase || !currentUserId) {
+        setAdminAccess('denied');
+        return;
+      }
+      setAdminAccess('checking');
+      const { data, error } = await supabase.rpc('is_admin');
+      if (error) console.error('Admin check failed:', error.message);
+      if (!stale) setAdminAccess(!error && data === true ? 'granted' : 'denied');
+    };
+    check();
+    return () => { stale = true; };
+  }, [currentUserId]);
+
+  // Orders: admins see every order, customers only their own, visitors none
+  useEffect(() => {
+    if (!supabase || !currentUserId) {
+      setOrdersList([]);
+      return;
+    }
+    if (adminAccess === 'checking') return;
+
+    let stale = false;
+    const loadOrders = async () => {
+      let query = supabase.from('orders').select('*').order('timestamp', { ascending: false });
+      if (!isAdmin) query = query.eq('user_id', currentUserId);
+      const { data, error } = await query;
+      if (error) console.error('Loading orders failed:', error.message);
+      else if (!stale) setOrdersList((data || []).map(mapDbOrderToClient));
+    };
+    loadOrders();
+
+    const ordersChannel = supabase
+      .channel('realtime:orders')
+      .on('postgres_changes', {
+        event: '*', schema: 'public', table: 'orders',
+        ...(isAdmin ? {} : { filter: `user_id=eq.${currentUserId}` })
+      }, (payload) => {
+        if (payload.eventType === 'DELETE') {
+          setOrdersList(prev => prev.filter(o => o.id !== payload.old.id));
+          return;
+        }
+        const order = mapDbOrderToClient(payload.new);
+        setOrdersList(prev => prev.some(o => o.id === order.id)
+          ? prev.map(o => o.id === order.id ? order : o)
+          : [order, ...prev]);
+      })
+      .subscribe();
+
+    return () => {
+      stale = true;
+      supabase.removeChannel(ordersChannel);
+    };
+  }, [currentUserId, adminAccess, isAdmin, isAdminPage]);
 
   // Centralized Scroll-to-Top trigger upon view/tab/order/product transitions
   useEffect(() => {
@@ -822,11 +879,15 @@ export default function App() {
       if (found) {
         setSelectedProduct(found);
       }
+      // Only open the linked product once, otherwise it reopens every time it is closed
+      setUrlProductId(null);
     }
   }, [urlProductId, productsList, selectedProduct]);
 
   // Synchronize route & product state to URL parameters (persists page, category, search, product across refresh)
   useEffect(() => {
+    // Keep a shared product link in the address bar until its product has loaded
+    if (urlProductId && !selectedProduct) return;
     try {
       const params = new URLSearchParams(window.location.search);
       if (selectedProduct) {
@@ -874,7 +935,7 @@ export default function App() {
         );
       }
     } catch (e) {}
-  }, [selectedProduct, activePage, infoPageTab, selectedCategoryFilter, searchQuery]);
+  }, [selectedProduct, urlProductId, activePage, infoPageTab, selectedCategoryFilter, searchQuery]);
 
   // Browser back/forward button popstate handler
   useEffect(() => {
@@ -894,6 +955,7 @@ export default function App() {
             setUrlProductId(prodId);
           }
         } else {
+          setUrlProductId(null);
           setSelectedProduct(null);
           setActivePage(pageParam || 'home');
           if (tabParam) setInfoPageTab(tabParam);
@@ -986,7 +1048,7 @@ export default function App() {
   // Offer popup triggers on page load once per user session/lifetime if not logged in
   useEffect(() => {
     const shown = localStorage.getItem('im_offer_modal_shown');
-    const isEnabled = boutiqueSettings.newsletterEnabled !== false;
+    const isEnabled = settingsReady && boutiqueSettings.newsletterEnabled !== false;
     if (!shown && !currentUser && isEnabled) {
       const timer = setTimeout(() => {
         if (!currentUser && boutiqueSettings.newsletterEnabled !== false) {
@@ -995,13 +1057,13 @@ export default function App() {
       }, 2500);
       return () => clearTimeout(timer);
     }
-  }, [currentUser, boutiqueSettings.newsletterEnabled]);
+  }, [currentUser, settingsReady, boutiqueSettings.newsletterEnabled]);
 
   useEffect(() => {
-    if (currentUser) {
+    if (currentUser || boutiqueSettings.newsletterEnabled === false) {
       setShowOfferModal(false);
     }
-  }, [currentUser]);
+  }, [currentUser, boutiqueSettings.newsletterEnabled]);
 
   // Autoscroll reels video carousel (Desktop only — disabled on mobile to prevent viewport height thrashing)
   useEffect(() => {
@@ -1120,30 +1182,8 @@ export default function App() {
     setActivePage('home');
   };
 
-  const handleOpenProfile = async () => {
+  const handleOpenProfile = () => {
     setIsAuthOpen(true);
-    if (supabase) {
-      try {
-        const { data: oData, error: oErr } = await supabase
-          .from('orders')
-          .select('id, user_id, items, shipping_details, subtotal, discount, shipping, total, payment_id, status, tracking_number, notes, timestamp')
-          .order('timestamp', { ascending: false });
-        if (!oErr && oData && Array.isArray(oData)) {
-          const remoteOrders = oData.map(mapDbOrderToClient);
-          setOrdersList(prevLocal => {
-            const combinedMap = new Map();
-            remoteOrders.forEach(o => { if (o && o.id) combinedMap.set(o.id, o); });
-            (prevLocal || []).forEach(o => { if (o && o.id && !combinedMap.has(o.id)) combinedMap.set(o.id, o); });
-            RESTORED_MISSING_ORDERS.forEach(o => { if (!combinedMap.has(o.id)) combinedMap.set(o.id, o); });
-            const merged = Array.from(combinedMap.values()).sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
-            safeSetItem('im_orders', JSON.stringify(merged));
-            return merged;
-          });
-        }
-      } catch (err) {
-        console.error('Failed to sync orders background fetch:', err);
-      }
-    }
   };
 
   // Cart operations
@@ -1193,16 +1233,20 @@ export default function App() {
     setCartItems(prev => prev.filter((_, i) => i !== idx));
   };
 
-  const handleCheckoutTrigger = (prices) => {
+  const handleCheckoutTrigger = async (prices) => {
     setIsCartOpen(false);
-    if (!currentUser) {
+    // Check the real session before taking payment: without one the order can't be stored
+    const { data } = supabase ? await supabase.auth.getSession() : { data: null };
+    if (!currentUser || !data?.session) {
+      setCurrentUser(null);
       setIsAuthOpen(true);
       return;
     }
     setCheckoutSummary(prices);
   };
 
-  const handleOrderSuccess = async (orderData) => {
+  const handleOrderSuccess = async (placedOrder) => {
+    const orderData = { ...placedOrder, user_id: currentUser?.id, timestamp: placedOrder.timestamp || new Date().toISOString() };
     // 1. Immediately persist to local state & local storage
     setOrdersList(prev => {
       const updated = [orderData, ...(prev || []).filter(o => o && o.id !== orderData.id)];
@@ -1218,7 +1262,7 @@ export default function App() {
       .then((res) => {
         if (res && res.success) {
           console.log(`✅ [App] Order confirmation email dispatched for #${orderData.id}`);
-          setGlobalToast(`✨ Order #${orderData.id} placed! Confirmation email sent to ${orderData.shippingDetails?.email || 'your email'}.`);
+          setAuthToast(`✨ Order #${orderData.id} placed! Confirmation email sent to ${orderData.shippingDetails?.email || 'your email'}.`);
         } else if (res && res.error) {
           console.error(`🚨 [App Email Error] Order confirmation email dispatch issue for #${orderData.id}:`, res.error);
         }
@@ -1232,18 +1276,27 @@ export default function App() {
     setAutoAppliedPromo('');
 
     // 3. Save directly to Supabase DB with correct column mapping (`shipping` instead of `shipping_fee`)
+    // The customer may already have paid, so retry and tell them if it still can't be stored.
     if (supabase) {
-      try {
-        const dbOrder = mapClientOrderToDb(orderData);
-        const { error: upsertErr } = await supabase.from('orders').upsert(dbOrder);
-        if (upsertErr) {
-          console.error(`🚨 [Supabase Orders Write Failed for #${orderData.id}]:`, upsertErr.message, upsertErr.details);
-        } else {
-          console.log(`✅ [Supabase] Order #${orderData.id} successfully saved to database!`);
+      const dbOrder = mapClientOrderToDb(orderData);
+      let saved = false;
+      for (let attempt = 1; attempt <= SAVE_ORDER_ATTEMPTS && !saved; attempt++) {
+        if (attempt > 1) await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+        try {
+          const { error } = await supabase.from('orders').insert(dbOrder);
+          if (error?.code === '23505') {
+            // ID already stored: fine if an earlier attempt of ours got through
+            const { data: existing } = await supabase.from('orders').select('timestamp').eq('id', dbOrder.id).maybeSingle();
+            saved = !!existing && new Date(existing.timestamp).getTime() === new Date(dbOrder.timestamp).getTime();
+            break;
+          }
+          if (error) throw error;
+          saved = true;
+        } catch (err) {
+          console.error(`Saving order #${orderData.id} failed (attempt ${attempt}):`, err.message || err);
         }
-      } catch (err) {
-        console.error(`🚨 [Supabase Orders Write Exception for #${orderData.id}]:`, err);
       }
+      if (!saved) setUnsavedOrderId(orderData.id);
     }
   };
 
@@ -1276,6 +1329,7 @@ export default function App() {
         variants: payload.variants,
         customizable: payload.customizable,
         best_seller: payload.best_seller,
+        occasion: payload.occasion,
         highlights: payload.highlights
       };
 
@@ -1366,6 +1420,23 @@ export default function App() {
     } catch (e) {
       console.error('Error deleting single order:', e);
       return false;
+    }
+  };
+
+  // Customers may only cancel their own order, and only before it ships
+  const handleCancelMyOrder = async (orderId) => {
+    const { data: cancelled, error } = await supabase.rpc('cancel_my_order', { order_id: orderId });
+    if (error || !cancelled) {
+      if (error) console.error('Cancelling order failed:', error.message);
+      setAuthToast(`We couldn't cancel order ${orderId}. Please contact us at ${boutiqueSettings.email}.`);
+      setTimeout(() => setAuthToast(null), 6000);
+      return;
+    }
+    const order = ordersList.find(o => o.id === orderId);
+    setOrdersList(prev => prev.map(o => o.id === orderId ? { ...o, status: 'Cancelled by Customer' } : o));
+    if (order) {
+      sendOrderCancelledEmail({ ...order, status: 'Cancelled by Customer' })
+        .catch(err => console.warn('Cancellation email failed:', err));
     }
   };
 
@@ -1500,18 +1571,42 @@ export default function App() {
     }
   };
 
+  // Open the shop with exactly this category/search, dropping any earlier filters
+  const goToShop = ({ category = '', search = '' } = {}) => {
+    setSelectedProduct(null);
+    setSuccessOrder(null);
+    setPreselectedSize(null);
+    setSelectedCategoryFilter(category);
+    setSearchQuery(search);
+    setShopVisit(v => v + 1);
+    setActivePage('shop');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const goToInfo = (tab) => {
+    setSelectedProduct(null);
+    setSuccessOrder(null);
+    setInfoPageTab(tab);
+    setActivePage('info');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Footer collection links: the shop's own categories that currently have products
+  const footerCategories = useMemo(() => {
+    const key = (name) => String(name || '').trim().toLowerCase();
+    const stocked = new Map(customerProducts.map(p => [key(p.category), String(p.category).trim()]));
+    let configured = [];
+    try { configured = JSON.parse(boutiqueSettings.categories || '[]').map(c => c.name); } catch {}
+    const ordered = [...configured, ...stocked.values()].filter(name => stocked.has(key(name)));
+    return [...new Map(ordered.map(name => [key(name), String(name).trim()])).values()].slice(0, 6);
+  }, [customerProducts, boutiqueSettings.categories]);
+
   const handleSearchToggle = () => {
     // Search is now handled inline by the Header component itself
   };
 
   // User-specific order history
-  const userOrderHistory = ordersList.filter(o => 
-    (currentUser && o.shippingDetails?.email && o.shippingDetails.email.toLowerCase() === currentUser.email.toLowerCase()) ||
-    o.shippingDetails?.name === currentUser?.name || 
-    o.shippingDetails?.phone === currentUser?.phone || 
-    (currentUser && o.shippingDetails?.name?.toLowerCase().includes(currentUser.email.split('@')[0].toLowerCase())) ||
-    (currentUser && o.user_id === currentUser.id)
-  );
+  const userOrderHistory = currentUser ? ordersList.filter(o => o.user_id === currentUser.id) : [];
 
   return (
     <>
@@ -1519,28 +1614,21 @@ export default function App() {
       <Header 
         activePage={activePage}
         setActivePage={(page) => {
+          if (page === 'shop') {
+            goToShop();
+            return;
+          }
           setActivePage(page);
           setSuccessOrder(null);
           setSelectedProduct(null);
         }}
-        onCustomTailoringClick={() => {
-          setActivePage('shop');
-          setSearchQuery('custom tailoring');
-          setSuccessOrder(null);
-          setSelectedProduct(null);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onAboutClick={() => {
-          setActivePage('info');
-          setInfoPageTab('about-us');
-          setSuccessOrder(null);
-          setSelectedProduct(null);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
+        onCustomTailoringClick={() => goToShop({ search: 'custom tailoring' })}
+        onAboutClick={() => goToInfo('about-us')}
         cartCount={cartItems.reduce((acc, item) => acc + item.quantity, 0)}
         onCartClick={() => setIsCartOpen(true)}
         onProfileClick={handleOpenProfile}
         user={currentUser}
+        isAdmin={isAdmin}
         logout={handleLogout}
         onSearchToggle={handleSearchToggle}
         favoritesCount={favorites.length}
@@ -1550,19 +1638,14 @@ export default function App() {
           setSelectedProduct(null);
         }}
         boutiqueSettings={boutiqueSettings}
+        settingsReady={settingsReady}
         products={customerProducts}
         onProductClick={(prod) => {
           setSelectedProduct(prod);
           setSuccessOrder(null);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
-        onViewAll={(q) => {
-          setSelectedProduct(null);
-          setSuccessOrder(null);
-          setSearchQuery(q);
-          setActivePage('shop');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
+        onViewAll={(q) => goToShop({ search: q })}
       />
 
       {/* Main Content Layout routing */}
@@ -1576,6 +1659,13 @@ export default function App() {
             <h1>Your Couture Order is Placed!</h1>
             <p className="order-sub-heading">Thank you for shopping with InibyMaya. Your traditional garment details are logged in our tailoring workshop.</p>
             
+            {unsavedOrderId === successOrder.id && (
+              <div role="alert" style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', borderRadius: '8px', padding: '14px 18px', margin: '0 0 20px', fontSize: '14px', lineHeight: 1.6, textAlign: 'left' }}>
+                <strong>We couldn't register this order in our system.</strong> Please don't pay again. Contact us at {boutiqueSettings.email} or {boutiqueSettings.phone} with Order ID <strong>{successOrder.id}</strong>
+                {successOrder.paymentId && <> and Payment ID <strong>{successOrder.paymentId}</strong></>}, and we'll confirm it for you.
+              </div>
+            )}
+
             <div className="success-card">
               <div className="card-header">
                 <div>
@@ -1596,7 +1686,7 @@ export default function App() {
               <div className="success-items-list">
                 {successOrder.items.map((item, idx) => (
                   <div key={idx} className="success-item-row">
-                    <img src={item.product.images[0]} alt={item.product.title} />
+                    <SmartImg src={item.product.images[0]} alt={item.product.title} />
                     <div className="item-detail-column">
                       <h4>{item.product.title}</h4>
                       <span>Qty: {item.quantity} | Color: {item.color} | Size: {item.size}</span>
@@ -1611,11 +1701,11 @@ export default function App() {
 
               <div className="success-totals-box">
                 <div className="total-row">
-                  <span>Cash on Delivery Shipping</span>
+                  <span>Shipping</span>
                   <span>{successOrder.shipping === 0 ? 'FREE' : `₹${successOrder.shipping}`}</span>
                 </div>
                 <div className="total-row grand">
-                  <span>Amount Due (COD)</span>
+                  <span>{isPaidOnline(successOrder) ? 'Amount Paid (Razorpay)' : 'Amount Due (COD)'}</span>
                   <span>₹{successOrder.total.toLocaleString('en-IN')}</span>
                 </div>
               </div>
@@ -1646,7 +1736,7 @@ export default function App() {
             </div>
 
             <div className="success-actions" style={{ display: 'flex', flexDirection: 'column', gap: '12px', width: '100%', maxWidth: '440px', margin: '24px auto 0' }}>
-              <button className="btn-primary back-to-shop-btn" style={{ width: '100%' }} onClick={() => { setSuccessOrder(null); setActivePage('shop'); }}>
+              <button className="btn-primary back-to-shop-btn" style={{ width: '100%' }} onClick={() => goToShop()}>
                 <ArrowLeft size={16} />
                 <span>Continue Shopping</span>
               </button>
@@ -1668,6 +1758,7 @@ export default function App() {
           </div>
         ) : selectedProduct ? (
           <ProductDetailModal 
+            key={selectedProduct.id}
             product={selectedProduct}
             onClose={() => setSelectedProduct(null)}
             onAddToCart={handleAddToCart}
@@ -1691,11 +1782,7 @@ export default function App() {
           <>
             {/* 1. Banner (Hero Multi-Slide Carousel) */}
             <Hero 
-              onShopClick={() => setActivePage('shop')} 
-              onCustomClick={() => {
-                setActivePage('shop');
-                setSearchQuery('custom tailoring');
-              }}
+              onShopClick={() => goToShop()}
               settings={boutiqueSettings}
             />
 
@@ -1705,21 +1792,12 @@ export default function App() {
                 try { return JSON.parse(boutiqueSettings.categories || '[]'); } catch { return []; }
               })()}
               products={customerProducts}
-              onCategoryClick={(filter) => {
-                setSearchQuery('');
-                if (filter === 'custom') {
-                  setSelectedCategoryFilter('Custom Tailoring');
-                } else {
-                  setSelectedCategoryFilter(filter);
-                }
-                setActivePage('shop');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
+              onCategoryClick={(filter) => goToShop({ category: filter === 'custom' ? 'Custom Tailoring' : filter })}
             />
 
             {/* 2b. Offers Banner (Placed after Shop by Category) */}
             <OffersBanner 
-              onShopClick={() => { setSearchQuery(''); setActivePage('shop'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+              onShopClick={() => goToShop()}
               settings={boutiqueSettings}
             />
 
@@ -1781,7 +1859,7 @@ export default function App() {
                 );
               })()}
               <div className="view-all-row">
-                <button className="btn-primary" onClick={() => { setSearchQuery(''); setSelectedCategoryFilter('New Arrivals'); setActivePage('shop'); }}>
+                <button className="btn-primary" onClick={() => goToShop({ category: 'New Arrivals' })}>
                   Explore All New Arrivals
                 </button>
               </div>
@@ -1810,15 +1888,10 @@ export default function App() {
                     <div 
                       key={occ.filter || idx}
                       className="occasion-card" 
-                      onClick={() => {
-                        setSearchQuery('');
-                        setSelectedCategoryFilter(occ.name || occ.filter);
-                        setActivePage('shop');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
+                      onClick={() => goToShop({ category: occ.name || occ.filter })}
                     >
                       <div className="occasion-image-wrapper">
-                        <img src={occ.image} alt={occ.name} className="occasion-image" />
+                        <SmartImg src={occ.image} alt={occ.name} className="occasion-image" />
                       </div>
                       <div className="occasion-title-strip">
                         <span>{occ.name}</span>
@@ -1892,7 +1965,7 @@ export default function App() {
                 </div>
               )}
               <div className="view-all-row">
-                <button className="btn-primary" onClick={() => setActivePage('shop')}>View Entire Collection</button>
+                <button className="btn-primary" onClick={() => goToShop()}>View Entire Collection</button>
               </div>
             </section>
 
@@ -1952,7 +2025,7 @@ export default function App() {
                 <div className="testimonials-carousel-container">
                   {testimonialsList.map(t => (
                     <div key={t.id} className="testimonial-slide-card">
-                      {t.imageUrl && <img src={t.imageUrl} alt={`${t.name} wearing outfit`} className="testimonial-cust-img" />}
+                      {t.imageUrl && <SmartImg src={t.imageUrl} alt={`${t.name} wearing outfit`} className="testimonial-cust-img" />}
                       <div className="testimonial-card-details">
                         <p className="testimonial-card-quote">"{t.quote}"</p>
                         <div className="stars-row">
@@ -1989,6 +2062,7 @@ export default function App() {
         ) : activePage === 'shop' ? (
           // Catalog Page
           <ProductGrid 
+            key={`${shopVisit}-${selectedCategoryFilter}`}
             products={customerProducts} 
             onProductClick={(prod) => {
               setSelectedProduct(prod);
@@ -2045,13 +2119,29 @@ export default function App() {
                 </div>
                 <h3>Your wishlist is empty</h3>
                 <p>Browse our curated collections of premium long kurtas, anarkalis, and suit sets to save your favorites here.</p>
-                <button className="btn-primary" onClick={() => setActivePage('shop')}>
+                <button className="btn-primary" onClick={() => goToShop()}>
                   Browse Collection
                 </button>
               </div>
             )}
           </div>
-        ) : activePage === 'admin' ? (
+        ) : isAdminPage && !isAdmin ? (
+          <div className="container" style={{ padding: '120px 20px', textAlign: 'center' }}>
+            {adminAccess === 'checking' ? (
+              <p>Checking access…</p>
+            ) : (
+              <>
+                <h2>Store managers only</h2>
+                <p style={{ margin: '12px 0 24px' }}>
+                  {currentUser ? `${currentUser.email} doesn't have access to the store console.` : 'Please log in with a store manager account.'}
+                </p>
+                <button className="btn-primary" onClick={() => setIsAuthOpen(true)}>
+                  {currentUser ? 'View My Account' : 'Log In'}
+                </button>
+              </>
+            )}
+          </div>
+        ) : isAdminPage ? (
           // Admin Dashboard
           <AdminDashboard 
             products={productsList}
@@ -2081,7 +2171,6 @@ export default function App() {
           <InfoPage 
             tab={infoPageTab}
             setTab={setInfoPageTab}
-            orders={ordersList}
             boutiqueSettings={boutiqueSettings}
           />
         ) : null}
@@ -2141,29 +2230,29 @@ export default function App() {
           <div className="footer-column">
             <h4>Boutique Collections</h4>
             <ul>
-              <li><button onClick={() => setActivePage('shop')}>Long Kurtas</button></li>
-              <li><button onClick={() => setActivePage('shop')}>Anarkali Suits</button></li>
-              <li><button onClick={() => setActivePage('shop')}>Straight Kurtis</button></li>
-              <li><button onClick={() => setActivePage('shop')}>Plazo & Co-ord Sets</button></li>
+              {footerCategories.map(name => (
+                <li key={name}><button style={{ textTransform: 'capitalize' }} onClick={() => goToShop({ category: name })}>{name.toLowerCase()}</button></li>
+              ))}
+              <li><button onClick={() => goToShop()}>Shop All</button></li>
             </ul>
           </div>
           <div className="footer-column">
             <h4>Customer Support</h4>
             <ul>
-              <li><button onClick={() => { setActivePage('info'); setInfoPageTab('about-us'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>About Us</button></li>
-              <li><button onClick={() => { setActivePage('info'); setInfoPageTab('faq'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>FAQ</button></li>
-              <li><button onClick={() => { setActivePage('info'); setInfoPageTab('track-order'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Track Couture Order</button></li>
-              <li><button onClick={() => { setActivePage('info'); setInfoPageTab('contact-care'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Contact Care</button></li>
-              <li><button onClick={() => { setActivePage('info'); setInfoPageTab('fit-guide'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Couture Fit Guide</button></li>
+              <li><button onClick={() => goToInfo('about-us')}>About Us</button></li>
+              <li><button onClick={() => goToInfo('faq')}>FAQ</button></li>
+              <li><button onClick={() => goToInfo('track-order')}>Track Couture Order</button></li>
+              <li><button onClick={() => goToInfo('contact-care')}>Contact Care</button></li>
+              <li><button onClick={() => goToInfo('fit-guide')}>Couture Fit Guide</button></li>
             </ul>
           </div>
           <div className="footer-column">
             <h4>Store Policies</h4>
             <ul>
-              <li><button onClick={() => { setActivePage('info'); setInfoPageTab('shipping-delivery'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Shipping & Delivery</button></li>
-              <li><button onClick={() => { setActivePage('info'); setInfoPageTab('returns-alterations'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Returns & Alterations</button></li>
-              <li><button onClick={() => { setActivePage('info'); setInfoPageTab('privacy-policy'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Privacy Policy</button></li>
-              <li><button onClick={() => { setActivePage('info'); setInfoPageTab('terms'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Terms of Service</button></li>
+              <li><button onClick={() => goToInfo('shipping-delivery')}>Shipping & Delivery</button></li>
+              <li><button onClick={() => goToInfo('returns-alterations')}>Returns & Alterations</button></li>
+              <li><button onClick={() => goToInfo('privacy-policy')}>Privacy Policy</button></li>
+              <li><button onClick={() => goToInfo('terms')}>Terms of Service</button></li>
             </ul>
           </div>
         </div>
@@ -2183,7 +2272,8 @@ export default function App() {
           onRemoveItem={handleRemoveCartItem}
           onCheckoutClick={handleCheckoutTrigger}
           promosList={promosList}
-          autoAppliedCode={autoAppliedPromo}
+          appliedCode={autoAppliedPromo}
+          onAppliedCodeChange={setAutoAppliedPromo}
           boutiqueSettings={boutiqueSettings}
         />
       )}
@@ -2197,7 +2287,8 @@ export default function App() {
           logout={handleLogout}
           onClose={() => setIsAuthOpen(false)}
           orderHistory={userOrderHistory}
-          onUpdateOrderStatus={handleUpdateOrderStatus}
+          onCancelOrder={handleCancelMyOrder}
+          isAdmin={isAdmin}
         />
       )}
 
@@ -2232,7 +2323,7 @@ export default function App() {
               <div className="newsletter-success-state animate-fadeIn">
                 <div className="success-sparkle" style={{ fontSize: '32px', marginBottom: '12px' }}>✨</div>
                 <h3 style={{ fontSize: '20px', fontWeight: '700', marginBottom: '8px', color: '#111827' }}>Welcome to the Club!</h3>
-                <p style={{ fontSize: '13.5px', color: '#4b5563', marginBottom: '16px', lineHeight: '1.5' }}>Use the code below at checkout for 10% off your purchase:</p>
+                <p style={{ fontSize: '13.5px', color: '#4b5563', marginBottom: '16px', lineHeight: '1.5' }}>Use the code below at checkout for {boutiqueSettings.newsletterDiscount ?? 10}% off your purchase:</p>
                 <div className="discount-code-badge" style={{
                   background: '#f3f4f6',
                   border: '1px dashed var(--color-accent)',
@@ -2245,7 +2336,7 @@ export default function App() {
                   margin: '16px 0 24px',
                   display: 'inline-block'
                 }}>
-                  WELCOME10
+                  {autoAppliedPromo || boutiqueSettings.newsletterPromoCode || 'WELCOME10'}
                 </div>
                 <div>
                   <button 
@@ -2260,8 +2351,8 @@ export default function App() {
               </div>
             ) : (
               <>
-                <h3>Subscribe and Get 10% OFF</h3>
-                <p>No Spam, No Drama – Just Good Clothes</p>
+                <h3>{boutiqueSettings.newsletterTitle || 'Subscribe and Get 10% OFF'}</h3>
+                <p>{boutiqueSettings.newsletterSubtitle || 'No Spam, No Drama – Just Good Clothes'}</p>
 
                 <form onSubmit={handleSubscribeSubmit} className="newsletter-form">
                   <div className="form-group" style={{ marginBottom: 0 }}>
@@ -2313,16 +2404,17 @@ export default function App() {
           }}
           onBuyNow={(cartItem) => {
             handleAddToCart(cartItem);
-            const currentSubtotal = cartItems.reduce((sum, item) => sum + ((item.price || 0) * (item.quantity || 1)), 0);
-            const totalSubtotal = currentSubtotal + ((cartItem.price || 0) * (cartItem.quantity || 1));
+            const itemsAfterAdd = [...cartItems, cartItem];
+            const totalSubtotal = itemsAfterAdd.reduce((sum, item) => sum + ((item.price || 0) * (item.quantity || 1)), 0);
+            const { discount } = evaluateCartPromo(findPromo(promosList, autoAppliedPromo), itemsAfterAdd);
             const stdShip = boutiqueSettings?.standardShippingPrice !== undefined ? Number(boutiqueSettings.standardShippingPrice) : 99;
             const freeThresh = boutiqueSettings?.freeShippingThreshold !== undefined ? Number(boutiqueSettings.freeShippingThreshold) : 1500;
             const ship = (freeThresh > 0 && totalSubtotal >= freeThresh) || totalSubtotal === 0 || stdShip === 0 ? 0 : stdShip;
             handleCheckoutTrigger({
               subtotal: totalSubtotal,
-              appliedDiscount: 0,
+              appliedDiscount: discount,
               shipping: ship,
-              finalTotal: totalSubtotal + ship
+              finalTotal: Math.max(0, totalSubtotal - discount + ship)
             });
           }}
           onOpenFullDetail={(prod) => {

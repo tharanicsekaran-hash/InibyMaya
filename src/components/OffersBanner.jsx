@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import BannerPicture from './BannerPicture';
 
 export default function OffersBanner({ onShopClick, settings = {} }) {
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 768);
@@ -111,21 +112,13 @@ export default function OffersBanner({ onShopClick, settings = {} }) {
       >
         {/* Background Banner Slides — Dual HTML Picture Elements for 100% Uncropped Perfection */}
         {banners.map((banner, index) => (
-          <picture
-            key={banner.id || index}
-            className={`hero-slide-picture ${index === currentIndex ? 'active' : ''}`}
-          >
-            {banner.mobileImage && (
-              <source media="(max-width: 768px)" srcSet={banner.mobileImage} />
-            )}
-            <img
-              src={banner.displayImg || banner.image || banner.mobileImage}
-              alt={banner.title || 'Special Couture Offer Banner'}
-              className="hero-slide-img"
-              loading="eager"
-              decoding="async"
-            />
-          </picture>
+          <BannerPicture
+          key={banner.id || index}
+          className={`hero-slide-picture ${index === currentIndex ? 'active' : ''}`}
+          image={banner.image}
+          mobileImage={banner.mobileImage}
+          alt={banner.title || 'Special Couture Offer Banner'}
+        />
         ))}
 
         {/* Navigation Arrows (visible on desktop if multiple banners exist) */}

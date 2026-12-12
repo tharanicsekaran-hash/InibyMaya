@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { X, ShieldCheck, RefreshCw, CreditCard, Lock, CheckCircle2, AlertCircle, Info } from 'lucide-react';
+import SmartImg from './SmartImg';
 
 export default function CheckoutModal({ 
   cartItems, 
@@ -348,7 +349,7 @@ export default function CheckoutModal({
             <div className="receipt-items-scroller">
               {cartItems.map((item, idx) => (
                 <div key={idx} className="receipt-item-line">
-                  <img src={item.product.images[0]} alt={item.product.title} />
+                  <SmartImg src={item.product.images[0]} alt={item.product.title} />
                   <div className="receipt-item-details">
                     <h5>{item.product.title}</h5>
                     <span>Qty: {item.quantity} | Size: {item.size}</span>

@@ -68,13 +68,8 @@ create table public.orders (
   timestamp timestamp with time zone default timezone('utc'::text, now()) not null
 );
 
--- Disable Row Level Security (RLS) to ensure fully interactive public database connectivity
--- (Lets users place orders, tracks custom coordinates, and updates statistics synchronously)
-alter table public.customers disable row level security;
-alter table public.products disable row level security;
-alter table public.reels disable row level security;
-alter table public.promos disable row level security;
-alter table public.orders disable row level security;
+-- Access rules live in supabase_admin_lock.sql. Run that file right after this one:
+-- until then, anyone with the public key can read and change these tables.
 
 -- Automatic Customer Profile Creation Trigger
 -- This function automatically creates a record in public.customers when a new user registers through Supabase auth.
@@ -105,9 +100,6 @@ create table public.testimonials (
   tag text default 'HAY!',
   created_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
-
--- Disable RLS for Testimonials to support local admin additions
-alter table public.testimonials disable row level security;
 
 -- Enable Realtime for orders, testimonials, products, and reels tables
 -- REPLICA IDENTITY FULL is required so DELETE events include the full old row.
@@ -154,9 +146,6 @@ create table public.settings (
   value text not null,
   created_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
-
--- Disable RLS for Settings
-alter table public.settings disable row level security;
 
 -- Seed Initial Boutique Settings
 insert into public.settings (key, value) values 

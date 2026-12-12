@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import SmartImg from './SmartImg';
 
 /**
  * ReelCard — Self-contained reel video card with instant page-load video streaming.
@@ -62,7 +63,7 @@ function ReelCard({ reel, onShopOutfit }) {
         style={{ cursor: hasProduct ? 'pointer' : 'default' }}
       >
         {/* Poster Backdrop Image — renders instantly on page load so card NEVER looks broken or black */}
-        <img
+        <SmartImg
           src={posterImg}
           alt={reel.title || "Reel video preview"}
           aria-hidden="true"
@@ -126,7 +127,7 @@ function ReelCard({ reel, onShopOutfit }) {
           {/* Footer */}
           <div className="reel-premium-footer">
             {reel.productImage && (
-              <img
+              <SmartImg
                 src={reel.productImage}
                 alt="Outfit thumbnail"
                 className="reel-thumbnail-thumb"

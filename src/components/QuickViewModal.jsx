@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { X, Heart, Maximize2 } from 'lucide-react';
+import SmartImg from './SmartImg';
 
 export default function QuickViewModal({ 
   product, 
@@ -110,7 +111,7 @@ export default function QuickViewModal({
 
         {/* Top Product Summary Row */}
         <div className="quickview-product-header" onClick={() => { onOpenFullDetail(product); onClose(); }} title="Click to view full product page">
-          <img src={displayImgSrc} alt={title} className="quickview-thumb-img" />
+          <SmartImg src={displayImgSrc} alt={title} className="quickview-thumb-img" />
           <div className="quickview-meta-info">
             <h3 className="quickview-title">{title}</h3>
             {(() => {
